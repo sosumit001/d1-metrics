@@ -162,11 +162,7 @@ function viewQuery(view: View, changes: { range?: number; page?: string } = {}):
 export default {
   // Every page goes out with your name and accent.
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const response = await handle(request, env, ctx);
-    if (!response.headers.get("content-type")?.startsWith("text/html")) return response;
-    const theme = resolveTheme(pickBrand(await savedBrand(env.METRICS_DB), env));
-    if (theme.name === DEFAULT_NAME && !theme.css) return response;
-    return new Response(applyTheme(await response.text(), theme, escapeHtml), response);
+    return keepOutOfSearch(await themed(await handle(request, env, ctx), env));
   },
 
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
@@ -2021,6 +2017,20 @@ async function savePanel(
     }
   }
   return { html: renderSaveForm(result.sql, columns, draft, problems, escapeHtml, preview) };
+}
+
+async function themed(response: Response, env: Env): Promise<Response> {
+  if (!response.headers.get("content-type")?.startsWith("text/html")) return response;
+  const theme = resolveTheme(pickBrand(await savedBrand(env.METRICS_DB), env));
+  if (theme.name === DEFAULT_NAME && !theme.css) return response;
+  return new Response(applyTheme(await response.text(), theme, escapeHtml), response);
+}
+
+// Every deployed copy is someone's private dashboards: never in search results.
+function keepOutOfSearch(response: Response): Response {
+  const out = new Response(response.body, response);
+  out.headers.set("X-Robots-Tag", "noindex, nofollow");
+  return out;
 }
 
 function html(body: string, status = 200): Response {

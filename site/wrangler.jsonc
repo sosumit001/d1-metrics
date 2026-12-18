@@ -1,0 +1,18 @@
+// The d1-metrics website: static files only, no code. Deploy from the repo root:
+//   npx wrangler deploy --config site/wrangler.jsonc
+{
+	"$schema": "../node_modules/wrangler/config-schema.json",
+	"name": "d1-metrics-site",
+	"compatibility_date": "2026-12-01",
+	// Served only at its own address, so search engines see one copy.
+	"workers_dev": false,
+	"preview_urls": false,
+	"routes": [
+		{ "pattern": "d1-metrics.sumitso.in", "custom_domain": true }
+	],
+	"assets": {
+		"directory": "./public",
+		"html_handling": "auto-trailing-slash",
+		"not_found_handling": "404-page"
+	}
+}

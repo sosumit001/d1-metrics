@@ -1,9 +1,11 @@
 # d1-metrics
 
-Dashboards for your Cloudflare D1 database, running as a Worker in your own
-Cloudflare account. Write a metric as one SQL query, or pick it from menus;
-d1-metrics counts it per day and keeps the dashboards up to date, without
-your data leaving your account.
+Free, open-source dashboards for your Cloudflare D1 database, deployed to your
+own Cloudflare account in one click. Write a metric as one SQL query, or pick
+it from menus; d1-metrics counts it per day and keeps the dashboards up to
+date, without your data leaving your account.
+
+**Website:** [d1-metrics.sumitso.in](https://d1-metrics.sumitso.in)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dashboard-dark.png">
@@ -110,6 +112,15 @@ Metrics can be SQL files in `metrics/`, saved from the SQL page, built with
 -- group_by: plan
 SELECT created_at, plan FROM workspaces
 ```
+
+## MCP server
+
+d1-metrics is also a read-only MCP server for your D1 metrics, at
+`https://<your worker>/mcp`. Claude, Claude Code and Cursor connect to it, you
+approve with your passkey (or Cloudflare Access), and they can answer "how did
+sign-ups do this week?" from the same counts as the dashboards. Editors' clients
+can also run read-only SQL. d1-metrics never calls a model itself, so there's
+no AI bill. Setup for each client is in [the guide](docs/guide.md#ask-your-ai-client-mcp).
 
 **[The guide](docs/guide.md)** covers everything in detail: metric files,
 dashboards, the SQL page, MCP, share links, the digest, templates, sign-in,

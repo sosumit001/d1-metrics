@@ -65,7 +65,11 @@ export async function runChecks(input: SetupInput): Promise<Check[]> {
           title: "Sign-in",
           status: "todo",
           summary: "You're on local development, signed in through DEV_USER_EMAIL.",
-          detail: ["When you deploy, put Cloudflare Access in front of the Worker: its Access tab, All traffic, then copy the AUD tag into ACCESS_AUD."],
+          detail: [
+            input.accessTeam
+              ? "When you deploy, Cloudflare Access signs people in, with the team and AUD tag in your wrangler.jsonc."
+              : "When you deploy, people sign in with passkeys: the first to open it becomes the admin. To use Cloudflare Access instead, set ACCESS_TEAM_DOMAIN and ACCESS_AUD.",
+          ],
         }
       : input.passkeys
         ? { id: "signin", title: "Sign-in", status: "ok", summary: "d1-metrics signs people in with passkeys. Only people on the People page get in; send each a sign-in link from there.", link: { href: "/people", label: "People" } }

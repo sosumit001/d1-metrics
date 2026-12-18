@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cloudflare D1 dashboard: open-source analytics | d1-metrics</title>
+<meta name="description" content="Free, open-source dashboards for your Cloudflare D1 database. Deploy to your own account, query with read-only SQL, and ask Claude through an MCP server.">
+<meta property="og:title" content="Cloudflare D1 dashboard: open-source analytics | d1-metrics">
+<meta property="og:description" content="Free, open-source dashboards for your Cloudflare D1 database. Deploy to your own account, query with read-only SQL, and ask Claude through an MCP server.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://d1-metrics.sumitso.in/">
+<meta property="og:image" content="https://d1-metrics.sumitso.in/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f7f8fa">
+<link rel="canonical" href="https://d1-metrics.sumitso.in/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face { font-family: "Inter"; src: url("/fonts/inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+:root {
+  color-scheme: light;
+  --sheet: #f7f8fa; --plate: #ffffff;
+  --plate-shadow: 0 0 0 1px rgb(18 22 28 / 0.05), 0 2px 4px rgb(18 22 28 / 0.04), 0 18px 40px -18px rgb(18 22 28 / 0.22);
+  --ink: #060709; --ink-mid: #3a3e44; --muted: #6a6e75; --line: #e2e5e9;
+  --accent: #d9651c; --warning: #b42318;
+  --t-orange: #f5ebe2; --t-teal: #e2efef; --t-plum: #ede7f1; --t-grey: #eceef1;
+  --dots: rgb(18 22 28 / 0.075);
+  --lift: linear-gradient(180deg, #ffffff 40%, #f4f5f8);
+  --lift-shadow: inset 0 1px 0 #ffffff, 0 0 0 1px rgb(18 22 28 / 0.08), 0 1px 2px rgb(18 22 28 / 0.06), 0 4px 10px -4px rgb(18 22 28 / 0.12);
+  --press: linear-gradient(180deg, rgb(255 255 255 / 0.13), rgb(255 255 255 / 0) 52%), linear-gradient(180deg, #34373d, #121417);
+  --press-ink: #ffffff;
+  --press-shadow: inset 0 1px 0 rgb(255 255 255 / 0.24), inset 0 -1px 1px rgb(0 0 0 / 0.3), 0 0 0 1px #0d0f12, 0 1px 2px rgb(10 13 18 / 0.16), 0 6px 14px -4px rgb(10 13 18 / 0.28);
+  --sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+html, body { overflow-x: clip; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; background: var(--sheet); color: var(--ink); font: 400 17px/1.55 var(--sans); font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; }
+a { color: inherit; }
+img { display: block; max-width: 100%; height: auto; }
+code { font: 0.86em/1.5 var(--mono); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+.wrap { width: min(1200px, 100% - 48px); margin: 0 auto; }
+
+.top { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--sheet) 86%, transparent); backdrop-filter: saturate(1.4) blur(10px); -webkit-backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid transparent; transition: border-color 0.2s; }
+.top.scrolled { border-bottom-color: var(--line); }
+.top .wrap { display: flex; align-items: center; gap: 28px; height: 68px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 650; font-size: 17px; letter-spacing: -0.01em; text-decoration: none; }
+.mark { width: 28px; height: 28px; flex: none; }
+.mark .tile { fill: #121417; } .mark .body { fill: none; stroke: #e2702a; stroke-width: 1.5; } .mark .cap { fill: #e2702a; }
+.top nav { display: flex; gap: 24px; margin-left: 14px; font-size: 15px; color: var(--muted); }
+.top nav a { text-decoration: none; } .top nav a:hover { color: var(--ink); }
+.top .end { margin-left: auto; display: flex; gap: 10px; }
+
+.btn { display: inline-flex; align-items: center; gap: 9px; height: 44px; padding: 0 19px; border-radius: 999px; font: 550 15px/1 var(--sans); text-decoration: none; white-space: nowrap; transition: transform 0.08s; }
+.btn:active { transform: translateY(1px); }
+.btn svg { width: 18px; height: 18px; flex: none; }
+.btn.press { background: var(--press); color: var(--press-ink); box-shadow: var(--press-shadow); }
+.btn.lift { background: var(--lift); color: var(--ink); box-shadow: var(--lift-shadow); }
+.btn.small { height: 36px; padding: 0 15px; font-size: 14px; }
+
+.hero { padding: 104px 0 0; text-align: center; }
+.hero h1 { font-size: clamp(40px, 5.6vw, 72px); line-height: 1; letter-spacing: -0.045em; font-weight: 700; margin: 0 auto 28px; max-width: 12ch; }
+.hero .lede { font-size: clamp(18px, 1.5vw, 20px); line-height: 1.45; color: var(--ink-mid); max-width: 34ch; margin: 0 auto 40px; }
+.hero .actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+.hero .fine { margin: 20px 0 0; font-size: 14px; color: var(--muted); }
+.screen { margin: 80px 0 0; padding: 12px; border-radius: 26px; background: var(--t-grey); }
+.screen img { border-radius: 16px; box-shadow: var(--plate-shadow); }
+
+section { padding: 136px 0 0; }
+h2 { text-wrap: balance; font-size: clamp(30px, 3.6vw, 44px); line-height: 1.08; letter-spacing: -0.035em; font-weight: 700; margin: 0 0 22px; }
+.say { font-size: clamp(17px, 1.4vw, 19px); line-height: 1.45; color: var(--ink-mid); margin: 0; max-width: 30ch; }
+
+/* A section: a short statement beside a scene built from the product. */
+.row { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 72px; align-items: center; }
+.row.flip { grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); }
+.row.flip > .words { order: 2; }
+.scene { position: relative; border-radius: 28px; padding: 56px; min-height: 480px; display: grid; place-items: center; overflow: hidden;
+  background-color: var(--tint); background-image: radial-gradient(var(--dots) 1.2px, transparent 1.3px); background-size: 16px 16px; }
+.scene.orange { --tint: var(--t-orange); } .scene.teal { --tint: var(--t-teal); } .scene.plum { --tint: var(--t-plum); } .scene.grey { --tint: var(--t-grey); }
+.shot { border-radius: 16px; box-shadow: var(--plate-shadow); }
+.chip { position: absolute; display: flex; align-items: center; gap: 10px; background: var(--plate); box-shadow: var(--plate-shadow); border-radius: 14px; padding: 12px 16px; font-size: 14px; line-height: 1.35; }
+.chip .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.chip small { display: block; color: var(--muted); font-size: 12.5px; }
+.refusal { right: 28px; bottom: 32px; max-width: 360px; flex-direction: column; align-items: flex-start; gap: 6px; transform: rotate(-1.5deg); }
+.refusal code { font-size: 13px; color: var(--ink); }
+.refusal span { font-size: 13.5px; color: var(--warning); }
+
+/* Templates as a small stack of cards. */
+.stack { display: grid; gap: 0; width: min(440px, 100%); }
+.card { display: flex; align-items: center; gap: 18px; background: var(--plate); box-shadow: var(--plate-shadow); border-radius: 22px; padding: 22px 26px 22px 22px; }
+.card + .card { margin-top: -14px; }
+.card:nth-child(1) { transform: rotate(-3.5deg) translateX(-14px); }
+.card:nth-child(2) { transform: rotate(1.5deg) translateX(22px); position: relative; z-index: 1; }
+.card:nth-child(3) { transform: rotate(-1deg) translateX(-4px); }
+.tile { width: 50px; height: 50px; border-radius: 14px; display: grid; place-items: center; flex: none; }
+.tile svg { width: 24px; height: 24px; }
+.card b { display: block; font-size: 16px; font-weight: 600; letter-spacing: -0.015em; }
+.card span { font-size: 14px; color: var(--muted); }
+
+/* Ask Claude */
+.chat { width: min(560px, 100%); display: flex; flex-direction: column; gap: 14px; }
+.msg { padding: 13px 17px; border-radius: 18px; font-size: 16px; line-height: 1.5; }
+.msg.you { align-self: flex-end; max-width: 86%; background: var(--plate); box-shadow: var(--plate-shadow); border-bottom-right-radius: 6px; }
+.call { align-self: flex-start; font: 13px/1.5 var(--mono); color: var(--muted); background: var(--plate); box-shadow: var(--plate-shadow); border-radius: 14px; padding: 10px 14px; }
+.call b { color: var(--ink); font-weight: 600; }
+.msg.reply { padding: 4px 6px; color: var(--ink-mid); }
+.msg.reply b { color: var(--ink); font-weight: 650; }
+
+/* Everything else, as a cloud of labels. */
+.cloud { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; max-width: 980px; margin: 56px auto 0; }
+.pill { display: inline-flex; align-items: center; gap: 10px; padding: 12px 20px 12px 16px; border-radius: 999px; background: var(--plate); box-shadow: var(--plate-shadow); font-size: 16px; font-weight: 550; letter-spacing: -0.01em; }
+.pill svg { width: 19px; height: 19px; color: var(--accent); }
+.center { text-align: center; }
+.center h2 { margin-left: auto; margin-right: auto; }
+.center .say { margin: 0 auto; }
+
+
+/* Deploy */
+.deploy { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 72px; align-items: end; }
+.steps { list-style: none; margin: 36px 0 0; padding: 0; counter-reset: s; }
+.steps li { counter-increment: s; display: flex; align-items: center; gap: 18px; padding: 14px 0; border-top: 1px solid var(--line); font-size: 17px; letter-spacing: -0.01em; }
+.steps li:last-child { border-bottom: 1px solid var(--line); }
+.steps li::before { content: counter(s); display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--press); color: var(--press-ink); box-shadow: var(--press-shadow); font-size: 13px; font-weight: 650; flex: none; }
+.term { background: #121417; color: #e6e8eb; border-radius: 22px; padding: 30px 32px; font: 14px/1.9 var(--mono); overflow-x: auto; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4), 0 24px 48px -24px rgb(0 0 0 / 0.5); }
+.term .c { color: #8b919a; } .term .p { color: #e2702a; user-select: none; }
+
+/* Questions */
+.faq { margin: 48px auto 0; max-width: 840px; border-top: 1px solid var(--line); }
+.faq details { border-bottom: 1px solid var(--line); }
+.faq summary { cursor: pointer; list-style: none; padding: 22px 44px 22px 0; font-size: 18px; font-weight: 600; letter-spacing: -0.015em; position: relative; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: ""; position: absolute; right: 8px; top: 29px; width: 10px; height: 10px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform 0.2s; }
+.faq details[open] summary::after { transform: rotate(-135deg); top: 34px; }
+.faq details p { color: var(--ink-mid); padding: 0 0 22px; margin: 0; max-width: 62ch; font-size: 16px; }
+
+.closing { margin: 160px 0 0; padding: 96px 40px; border-radius: 32px; text-align: center; background-color: var(--t-orange); background-image: radial-gradient(var(--dots) 1.2px, transparent 1.3px); background-size: 16px 16px; }
+.closing h2 { margin-bottom: 16px; }
+.closing .say { margin: 0 auto 36px; }
+.closing .actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+footer { padding: 56px 0 64px; font-size: 14px; color: var(--muted); }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: center; }
+footer nav { display: flex; gap: 22px; margin-left: auto; }
+footer a { text-decoration: none; } footer a:hover { color: var(--ink); }
+
+@media (max-width: 980px) {
+  .top nav { display: none; }
+  .row, .row.flip, .deploy { grid-template-columns: 1fr; gap: 40px; }
+  .row.flip > .words { order: 0; }
+  .scene { padding: 36px 24px; min-height: 0; }
+  section { padding-top: 120px; }
+}
+@media (max-width: 600px) {
+  body { font-size: 16px; }
+  .wrap { width: min(1200px, 100% - 32px); }
+  .top .end .lift { display: none; }
+  .hero { padding-top: 64px; }
+  .screen { padding: 6px; border-radius: 18px; } .screen img { border-radius: 12px; }
+  .scene { border-radius: 22px; padding: 28px 16px 96px; }
+  .refusal { left: 16px; right: 16px; bottom: 16px; max-width: none; }
+  .pill { font-size: 15px; padding: 10px 16px 10px 13px; }
+  .closing { padding: 64px 24px; }
+}
+</style>
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "d1-metrics", "description": "Free, open-source dashboards for your Cloudflare D1 database, deployed to your own Cloudflare account.", "applicationCategory": "DeveloperApplication", "operatingSystem": "Cloudflare Workers", "url": "https://d1-metrics.sumitso.in/", "image": "https://d1-metrics.sumitso.in/img/og.png", "license": "https://opensource.org/licenses/MIT", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "sameAs": ["https://github.com/sosumit001/d1-metrics"]}
+</script>
+</head>
+<body>
+
+<header class="top" id="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="d1-metrics home"><svg class="mark" viewBox="0 0 18 18" aria-hidden="true"><rect class="tile" width="18" height="18" rx="5"/><path class="body" d="M4.75 5.75v6.5c0 1.1 1.9 2 4.25 2s4.25-.9 4.25-2v-6.5M4.75 9c0 1.1 1.9 2 4.25 2s4.25-.9 4.25-2"/><ellipse class="cap" cx="9" cy="5.75" rx="4.25" ry="1.9"/></svg>d1-metrics</a>
+    <nav aria-label="Sections">
+      <a href="#how">How it works</a>
+      <a href="#ai">Ask Claude</a>
+      <a href="#deploy">Deploy</a>
+      <a href="https://github.com/sosumit001/d1-metrics/blob/main/docs/guide.md">Docs</a>
+    </nav>
+    <div class="end">
+      <a class="btn lift small" href="https://github.com/sosumit001/d1-metrics"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.66 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>GitHub</a>
+      <a class="btn press small" href="#deploy">Deploy</a>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <h1>Dashboards for your Cloudflare D1 database</h1>
+    <p class="lede">Free, open-source analytics for sign-ups, revenue and usage, running in your own Cloudflare account.</p>
+    <div class="actions">
+      <a class="btn press" href="https://deploy.workers.cloudflare.com/?url=https://github.com/sosumit001/d1-metrics"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10.5V2.5M4.75 5.75 8 2.5l3.25 3.25M2.75 10.5v1.75c0 .69.56 1.25 1.25 1.25h8c.69 0 1.25-.56 1.25-1.25V10.5"/></svg>Deploy to Cloudflare</a>
+      <a class="btn lift" href="https://github.com/sosumit001/d1-metrics">View the code</a>
+    </div>
+    <p class="fine">Free, MIT-licensed, and fits Cloudflare's free plan.</p>
+    <div class="screen">
+      <picture><img src="/img/dashboard-light.webp" width="2560" height="1600" fetchpriority="high" alt="d1-metrics dashboard showing daily sign-ups, paid share and revenue from a Cloudflare D1 database"></picture>
+    </div>
+  </div>
+
+  <section id="how">
+    <div class="wrap row">
+      <div class="words">
+        <h2>Your app's D1 database stays out of it</h2>
+        <p class="say">Metrics are counted once an hour into their own small database, so dashboards never query your app's tables.</p>
+      </div>
+      <div class="scene orange">
+        <picture><img class="shot" style="width: min(560px, 100%)" src="/img/chart-light.webp" width="991" height="788" loading="lazy" alt="Chart card of daily sign-ups over the last 30 days, counted from a D1 table"></picture>
+        <div class="chip" style="left: 28px; top: 30px; transform: rotate(-2deg)"><span class="dot" style="background: var(--accent)"></span><span>Counted once an hour<small>the last 3 days, per metric</small></span></div>
+        <div class="chip" style="right: 26px; bottom: 34px; transform: rotate(1.5deg)"><span class="dot" style="background: #4e7d34"></span><span>0 rows read from your app<small>when anyone opens a dashboard</small></span></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap row flip">
+      <div class="words">
+        <h2>Read-only SQL, checked before it runs</h2>
+        <p class="say">Every query is parsed first: a single SELECT runs, and anything else is refused.</p>
+      </div>
+      <div class="scene teal">
+        <picture><img class="shot" style="width: min(560px, 100%)" src="/img/sql-light.webp" width="1105" height="965" loading="lazy" alt="Read-only SQL page in d1-metrics, where only a single SELECT query is allowed to run"></picture>
+        <div class="chip refusal"><code>DELETE FROM workspaces</code><span>Only queries (SELECT) can run here, and this is a DELETE.</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap row">
+      <div class="words">
+        <h2>Templates for sign&#8209;ups, revenue and usage</h2>
+        <p class="say">Templates match your tables, from Better Auth sign-ups to plans and orders, and count the last 90 days at once. No SQL needed.</p>
+      </div>
+      <div class="scene plum">
+        <div class="stack" aria-label="Templates">
+          <div class="card"><span class="tile" style="background:#f6e3d6;color:#b5521a"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.5 3.2-5.5 6.5-5.5s5.9 2 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14.8c1.7.8 2.8 2.6 3 5.2"/></svg></span><div><b>Sign-ups and teams</b><span>Fits Better Auth's tables</span></div></div>
+          <div class="card"><span class="tile" style="background:#d9eeee;color:#0b7480"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 17.5 9 12l4 4 7.5-8.5"/><path d="M15 7.5h5.5V13"/></svg></span><div><b>Plans and revenue</b><span>4 of 5 charts fit</span></div></div>
+          <div class="card"><span class="tile" style="background:#ebe2f1;color:#6b3f80"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="15" width="7" height="5" rx="1.5"/><rect x="14" y="15" width="7" height="5" rx="1.5"/></svg></span><div><b>From your tables</b><span>8 charts ready</span></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="ai">
+    <div class="wrap row flip">
+      <div class="words">
+        <h2>Ask Claude about your numbers</h2>
+        <p class="say">A built-in MCP server lets Claude, Claude Code and Cursor answer questions about your metrics. It never calls a model, so there's no AI bill.</p>
+      </div>
+      <div class="scene grey">
+        <div class="chat" aria-label="An example conversation, with the demo's sample data">
+          <div class="msg you">How did sign-ups do this week?</div>
+          <div class="call"><b>get_metric</b> signups, 14 days</div>
+          <div class="msg reply"><b>42 sign-ups</b>, the same as the week before. Starter and Growth each gained one, while Free dipped from 32 to 30.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap center">
+      <h2>Everything a team needs</h2>
+      <p class="say">Passkey sign-in, roles and read-only share links are built in. Nothing else to set up.</p>
+      <div class="cloud"><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="12" r="4"/><path d="M13 12h8M18 12v3M21 12v2"/></svg>Passkey sign-in</span><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.5 3.2-5.5 6.5-5.5s5.9 2 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14.8c1.7.8 2.8 2.6 3 5.2"/></svg>Roles</span><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg>Share links</span><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>Weekly digest</span><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/><circle cx="16" cy="9" r="1.5"/></svg>Drill-down</span><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9M12 3v9h9M15.5 3.7A9 9 0 0 1 20.3 8.5"/></svg>D1 cost meter</span><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="7" height="6" rx="1.5"/><rect x="14.5" y="14" width="7" height="6" rx="1.5"/><path d="M6 10v4.5A2.5 2.5 0 0 0 8.5 17h6"/></svg>Data model</span><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3.5H7A2.5 2.5 0 0 0 4.5 6v12A2.5 2.5 0 0 0 7 20.5h10a2.5 2.5 0 0 0 2.5-2.5V9L14 3.5Z"/><path d="M14 3.5V9h5.5M9 13.5l2 2 4-4"/></svg>Metrics as files</span></div>
+    </div>
+  </section>
+
+  <section id="deploy">
+    <div class="wrap deploy">
+      <div>
+        <h2>Deploy to Cloudflare in five minutes</h2>
+        <ol class="steps">
+          <li>Click Deploy to Cloudflare</li>
+          <li>Open your Worker and make a passkey</li>
+          <li>Point it at your app's D1 database</li>
+          <li>Pick a template</li>
+        </ol>
+      </div>
+      <div class="term-wrap">
+        <div class="term" aria-label="Deploy from a terminal">
+          <div class="c">Or from a terminal</div>
+          <div><span class="p">$ </span>git clone https://github.com/sosumit001/d1-metrics</div>
+          <div><span class="p">$ </span>cd d1-metrics &amp;&amp; npm install</div>
+          <div><span class="p">$ </span>npx wrangler deploy</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="questions">
+    <div class="wrap center">
+      <h2>Questions</h2>
+      <div class="faq" style="text-align: left">
+        <details><summary>Can it change my app's data?</summary><p>No. Every query from the SQL page, a saved metric or an AI client is parsed and refused unless it's a single SELECT. The one exception is Fill with sample data, which only writes to a database with no tables at all.</p></details>
+        <details><summary>Will it slow my app down?</summary><p>Dashboards read only d1-metrics' own daily counts. Your database is read once an hour, for each metric's last 3 days, and Setup shows how many rows that is.</p></details>
+        <details><summary>Does it work with my schema?</summary><p>Any D1 database works, whether you use Drizzle, Prisma or plain SQL. Times can be Unix milliseconds, seconds or ISO text.</p></details>
+        <details><summary>Does it fit Cloudflare's free plan?</summary><p>Yes. It's built to fit Cloudflare's free plan, and a cost meter shows how many D1 rows it reads each day.</p></details>
+        <details><summary>Does the AI see my data?</summary><p>Only if you connect a client yourself, and only what your role allows. d1-metrics never sends anything to a model on its own.</p></details>
+      </div>
+    </div>
+  </section>
+
+  <div class="wrap">
+    <div class="closing">
+      <h2>See your numbers today</h2>
+      <p class="say">Deploy your own copy to Cloudflare in a few clicks, or read the code on GitHub first.</p>
+      <div class="actions">
+        <a class="btn press" href="https://deploy.workers.cloudflare.com/?url=https://github.com/sosumit001/d1-metrics"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10.5V2.5M4.75 5.75 8 2.5l3.25 3.25M2.75 10.5v1.75c0 .69.56 1.25 1.25 1.25h8c.69 0 1.25-.56 1.25-1.25V10.5"/></svg>Deploy to Cloudflare</a>
+        <a class="btn lift" href="https://github.com/sosumit001/d1-metrics">Star on GitHub</a>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#top"><svg class="mark" viewBox="0 0 18 18" aria-hidden="true"><rect class="tile" width="18" height="18" rx="5"/><path class="body" d="M4.75 5.75v6.5c0 1.1 1.9 2 4.25 2s4.25-.9 4.25-2v-6.5M4.75 9c0 1.1 1.9 2 4.25 2s4.25-.9 4.25-2"/><ellipse class="cap" cx="9" cy="5.75" rx="4.25" ry="1.9"/></svg>d1-metrics</a>
+    <span>Open source, MIT. Built on Cloudflare Workers and D1.</span>
+    <nav aria-label="Footer">
+      <a href="https://github.com/sosumit001/d1-metrics">GitHub</a>
+      <a href="https://github.com/sosumit001/d1-metrics/blob/main/docs/guide.md">Guide</a>
+      <a href="https://github.com/sosumit001/d1-metrics/blob/main/CONTRIBUTING.md">Contribute</a>
+      <a href="https://github.com/sosumit001/d1-metrics/security">Security</a>
+      <a href="https://developers.cloudflare.com/d1/">Cloudflare D1 docs</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+  const top = document.getElementById("top");
+  const onScroll = () => top.classList.toggle("scrolled", scrollY > 8);
+  addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+</script>
+</body>
+</html>
