@@ -102,7 +102,7 @@ console.log(
 
 function readMetrics(dir) {
   const files = listFiles(dir, ".sql");
-  if (files.length === 0) errors.push(`${show(dir)}/: no metric files found`);
+  // None is fine: metrics can all be made in the browser or by an AI client.
   const out = [];
 
   for (const file of files) {
@@ -190,7 +190,8 @@ function readMetrics(dir) {
 
 function readDashboards(dir, metricsById) {
   const files = listFiles(dir, ".md");
-  if (!files.includes("main.md")) errors.push(`${show(dir)}/main.md: missing (it is the home page)`);
+  // No main.md is fine: the home page is then the first dashboard made in the
+  // browser or by an AI client, or New dashboard while there's none.
   const out = [];
 
   for (const file of files) {

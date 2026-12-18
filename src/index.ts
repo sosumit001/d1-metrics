@@ -34,12 +34,12 @@ import { dashboards as fileDashboards, metrics } from "./generated/content";
 import { migrations, sample } from "./generated/migrations";
 import { fillSample } from "./sample";
 import { ensureMigrated } from "./migrate";
-import { asDashboard, freeSlug, parseStored, sampleQuery, starterTitle, type StoredDashboard } from "./starter";
-import { planTemplate, templateById, TEMPLATES } from "./templates";
+import { asDashboard, freeSlug, parseStored, sampleQuery, starterTitle, type Proposal, type StoredDashboard } from "./starter";
+import { planTemplate, templateById, TEMPLATES, type Template } from "./templates";
 import { createShare, EXPIRIES, listShares, openShare, revokeShare } from "./share";
 import { createToken, listTokens, revokeToken, tokenOwner } from "./tokens";
 import { ACCESS_PREFIX, approve, authorizationServer, deny, grantOwner, listApps, protectedResource, readAuthorize, register, revokeApp, token as oauthToken } from "./oauth";
-import { handleMcp, int, str, ToolProblem, type Tool } from "./mcp";
+import { handleMcp, int, oneOf, str, ToolProblem, type Tool } from "./mcp";
 import { channelOf, isDue, localNow, messageFor, okHook, parseDigest, validTz, weekFigures, type Digest, type DigestDashboard, type DigestMetric, type DigestSettings } from "./digest";
 import type { Metric } from "./content";
 import { CHART_STYLES, type ChartStyle } from "./chart";
@@ -55,7 +55,7 @@ import { plainError } from "./errors";
 import { applyTheme, cleanName, DEFAULT_ACCENT, DEFAULT_NAME, parseHex, pickBrand, resolveTheme } from "./theme";
 import { DRILL_LIMIT, drillQuery, parsePicked, shownColumns, widenQuery } from "./drill";
 import { checkQuery } from "./guard";
-import { guessUnit, metricFromDraft, slug as slugOf, type Draft } from "./metric-file";
+import { clampLimit, FORMATS, guessUnit, LIST_LIMIT, metricFromDraft, slug as slugOf, type Draft } from "./metric-file";
 import { arrange, cleanTitle, edit, isEdited, NO_EDITS, parseLayout, type Display, type Edit, type Layout } from "./layout";
 import { exportZip, filesFromUpload, importFiles, placements } from "./transfer";
 import { apiDatabase, checkToken, listDatabases, type D1Info } from "./cloudflare";
@@ -724,64 +724,17 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
         if (request.headers.get("Origin") !== url.origin) return text("Changes must come from this site.", 403);
         const picked = new Set(form.getAll("pick").map(String));
         const title = cleanTitle(String(form.get("title") ?? "")) || (template.recipes.length ? template.title : starterTitle(source.name));
-        const slug = freeSlug(title, dashboards.map((d) => d.slug));
-        const made: Metric[] = [];
-        for (const p of plan.filter((x) => picked.has(x.id))) {
+        const chosen = plan.flatMap((p) => {
           const unit = String(form.get(`unit:${p.id}`) ?? "");
-          if (!["ms", "s", "text"].includes(unit)) continue;
-          const draft: Draft = { name: p.name, id: p.id, description: "", kind: "events", timeColumn: p.time, timeUnit: unit as Draft["timeUnit"], groupBy: p.groupBy, sum: p.sum ?? "", segment: "", format: p.format ?? "number" };
-          const columns = [...tables.find((t) => t.name === p.table)!.columns.map((c) => c.name), p.groupBy].filter(Boolean);
-          if (checkDraft(draft, p.sql, columns).length || !checkQuery(parse, p.sql).ok) continue;
-          const failed = await saveMetric(env.METRICS_DB, draft, p.sql, slug, who.email, {
-            metricIds: [...known.all.map((m) => m.id), ...made.map((m) => m.id)],
-            dashboards: [...dashboards.map((d) => d.slug), slug],
-          });
-          if (!failed) made.push(await metricFromDraft(draft, p.sql));
-        }
+          return picked.has(p.id) && ["ms", "s", "text"].includes(unit) ? [{ proposal: p, unit: unit as Draft["timeUnit"] }] : [];
+        });
+        const { slug, made } = await makeDashboard(env, who.email, source, tables, template, title, chosen);
         if (!made.length) return Response.redirect(`${url.origin}/starter?template=${template.id}&none=1`, 303);
-        const when = new Date().toISOString().slice(0, 10);
-        await writeStoredDashboards(env.METRICS_DB, [
-          ...stored,
-          {
-            slug,
-            title,
-            intro: template.recipes.length
-              ? `${template.title}, from ${source.name ?? "your app's database"} on ${when}.`
-              : `Drawn up from ${source.name ?? "your app's database"} on ${when}: new rows per day in each table that records when things happen.`,
-            createdBy: who.email,
-            createdAt: Date.now(),
-          },
-        ]);
-        // Counted now, one after another, so the charts open full.
-        for (const metric of made) {
-          try {
-            await countNow(source.db, env.METRICS_DB, metric);
-          } catch {
-            // the hourly refresh tries again, and Setup shows what failed
-          }
-        }
         return Response.redirect(`${url.origin}/d/${slug}?made=${made.length}`, 303);
       }
 
       // How each table stores its times: a few values from each.
-      const proposals = [];
-      for (const p of plan) {
-        let unit: Draft["timeUnit"] | null = null;
-        let reason: string | null = null;
-        try {
-          const statement = source.db.prepare(sampleQuery(p));
-          const { results } = await statement.all<{ v: unknown }>();
-          await recordReads(env.METRICS_DB, "explore", (statement as { rowsRead?: number }).rowsRead);
-          if (!results.length) reason = "No rows yet.";
-          else {
-            unit = guessUnit(results.map((r) => r.v));
-            if (!unit) reason = `${p.time} doesn't hold times d1-metrics can read.`;
-          }
-        } catch (error) {
-          reason = plainError(error instanceof Error ? error.message : String(error));
-        }
-        proposals.push({ ...p, unit, reason });
-      }
+      const proposals = await sampleUnits(env, source, plan);
       return html(
         starterPage(who, await nav("starter"), {
           template: { id: template.id, title: template.title, blurb: template.blurb, picture: template.picture(), auto: !template.recipes.length },
@@ -975,6 +928,13 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
     }
 
     // The home page is dashboards/main.md; any other file is served at /d/<name>.
+    // No dashboards/main.md: home is the dashboard opened last (or the first),
+    // and with none at all, New dashboard (or the list, for viewers).
+    if (url.pathname === "/" && !dashboards.some((d) => d.slug === "main")) {
+      const home = dashboards.find((d) => d.slug === lastDashboard) ?? dashboards[0];
+      const to = home ? `/d/${home.slug}` : can(who.role, "explore") ? "/starter" : "/dashboards";
+      return Response.redirect(`${url.origin}${to}${home ? url.search : ""}`, 302);
+    }
     const slug = url.pathname === "/" ? "main" : url.pathname.match(/^\/d\/([a-z0-9-]+)$/)?.[1];
     const dashboard = dashboards.find((d) => d.slug === slug && !(slug === "main" && url.pathname !== "/"));
     if (dashboard) {
@@ -1233,7 +1193,7 @@ async function mcpEndpoint(request: Request, env: Env): Promise<Response> {
   const viaAccess = config ? await verifiedEmail(request, config) : null;
   if (viaAccess) {
     const who = await whoIs(env.METRICS_DB, viaAccess, adminEmails);
-    return handleMcp(request, who.role, mcpTools(env, who));
+    return handleMcp(request, who.role, mcpTools(env, who, new URL(request.url).origin));
   }
   // Otherwise a personal token (deployments without Access in front of /mcp).
   let email: string | null;
@@ -1249,7 +1209,7 @@ async function mcpEndpoint(request: Request, env: Env): Promise<Response> {
   const listed = await env.METRICS_DB.prepare("SELECT 1 FROM people WHERE email = ?1").bind(email).first().catch(() => null);
   if (!listed && !adminEmails.includes(email)) return unauthorized("This token's owner no longer has access.");
   const who = await whoIs(env.METRICS_DB, email, adminEmails);
-  const response = await handleMcp(request, who.role, mcpTools(env, who));
+  const response = await handleMcp(request, who.role, mcpTools(env, who, new URL(request.url).origin));
   for (const [k, v] of Object.entries(CORS)) response.headers.set(k, v);
   return response;
 }
@@ -1296,7 +1256,7 @@ async function oauthEndpoint(request: Request, url: URL, env: Env): Promise<Resp
   }
 }
 
-function mcpTools(env: Env, who: Person): Tool[] {
+function mcpTools(env: Env, who: Person, origin: string): Tool[] {
   const store = env.METRICS_DB;
   const metricById = async (id: string) => {
     const metric = (await metricsNow(store)).all.find((m) => m.id === id);
@@ -1464,7 +1424,458 @@ function mcpTools(env: Env, who: Person): Tool[] {
         };
       },
     },
+    ...changeTools(env, who, origin, metricById, describeMetric),
   ];
+}
+
+// ---------------------------------------------------------------- MCP: changes
+// What editors' AI clients can change: metrics, dashboards, their layout and
+// chart styles, and (admins) share links. All of it lives in d1-metrics' own
+// database; the app's database is only ever read. People, sign-in, tokens,
+// the digest's webhook and the database connection stay out on purpose: a
+// misled AI must not be able to let anyone in or send numbers elsewhere.
+
+const METRIC_SPEC = {
+  sql: { type: "string", description: "One SELECT (or WITH … SELECT) returning one row per event, not per day: d1-metrics does the counting. No semicolon." },
+  name: { type: "string", description: "The metric's name on the dashboard, like New leads." },
+  id: { type: "string", description: "Optional id (letters, numbers, underscores). Made from the name if left out." },
+  description: { type: "string", description: "One short line shown under the name." },
+  kind: { type: "string", enum: ["events", "snapshot", "list"], description: "events (default): counted per day by time_column. snapshot: how things stand now, recorded each day. list: the query's rows as a small table." },
+  time_column: { type: "string", description: "For events: the column holding each row's time." },
+  time_unit: { type: "string", enum: ["ms", "s", "text"], description: "How time_column stores time: Unix milliseconds, seconds, or ISO text. Guessed from the data if left out." },
+  split_by: { type: "string", description: "Optional column to split each day by (plan, status…). The query must return it." },
+  sum: { type: "string", description: "Optional number column to add up instead of counting rows." },
+  filter_column: { type: "string", description: "Optional column dashboard filters can pick a value of." },
+  format: { type: "string", enum: ["number", "currency USD", "currency EUR", "currency INR", "percent"], description: "How values show. percent only fits a snapshot." },
+  limit: { type: "integer", minimum: 1, maximum: 50, description: "For a list: how many rows (default 10)." },
+} as const;
+
+function changeTools(
+  env: Env,
+  who: Person,
+  origin: string,
+  metricById: (id: string) => Promise<Metric>,
+  describeMetric: (m: Metric) => Record<string, unknown>,
+): Tool[] {
+  const store = env.METRICS_DB;
+  const allDashboards = async () => [...fileDashboards, ...(await storedDashboards(store)).map((d) => asDashboard(d, escapeHtml))];
+  const dashboardBySlug = async (slug: string) => {
+    const all = await allDashboards();
+    const found = all.find((d) => d.slug === slug);
+    if (!found) {
+      throw new ToolProblem(
+        all.length ? `There's no dashboard ${slug}. list_dashboards shows them.` : "There are no dashboards yet: make one with create_dashboard or create_from_template first.",
+      );
+    }
+    return found;
+  };
+  // The home page's dashboard: main.md if there is one, else the first made here.
+  const homeSlug = async () => {
+    const all = await allDashboards();
+    return (all.find((d) => d.slug === "main") ?? all[0])?.slug ?? "main";
+  };
+  const link = (slug: string) => `${origin}${slug === "main" ? "/" : `/d/${slug}`}`;
+  const by = `${who.email} (AI)`;
+
+  // A metric from the tool's arguments: run once through the read-only guard
+  // (logged, like the SQL page), checked like Save as metric, then counted.
+  const draftFrom = async (args: Record<string, unknown>) => {
+    const sql = str(args, "sql", true)!.trim().replace(/;\s*$/, "");
+    const source = await sourceOf(env);
+    const result = await runQuery(source.db, store, sql, by);
+    if (result.outcome !== "ok") throw new ToolProblem(result.message ?? "That query didn't run.");
+    const columns = result.columns ?? [];
+    const suggested = suggestDraft(columns, result.rows ?? []);
+    const name = (str(args, "name", true) ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+    const kind = oneOf(args, "kind", ["events", "snapshot", "list"] as const, "events");
+    const timeColumn = str(args, "time_column") ?? (kind === "events" ? suggested.timeColumn : "");
+    const timeIndex = columns.indexOf(timeColumn);
+    const guessed = timeIndex >= 0 ? guessUnit((result.rows ?? []).map((r) => r[timeIndex])) : null;
+    const draft: Draft = {
+      name,
+      id: str(args, "id") ?? slugOf(name),
+      description: (str(args, "description") ?? "").replace(/\s+/g, " ").slice(0, 300),
+      kind,
+      timeColumn: kind === "events" ? timeColumn : "",
+      timeUnit: oneOf(args, "time_unit", ["ms", "s", "text"] as const, guessed ?? "ms"),
+      groupBy: str(args, "split_by") ?? "",
+      sum: str(args, "sum") ?? "",
+      segment: str(args, "filter_column") ?? "",
+      format: oneOf(args, "format", FORMATS as readonly string[], "number"),
+      limit: clampLimit(int(args, "limit", LIST_LIMIT.default, 1, LIST_LIMIT.max)),
+    };
+    const problems = checkDraft(draft, sql, columns);
+    if (problems.length) throw new ToolProblem(problems.join(" "));
+    return { draft, sql, source };
+  };
+  const previewOf = async (draft: Draft, sql: string, source: Source) => {
+    const counted = await previewDraft(source.db, draft, sql);
+    await recordReads(store, "explore", counted.rowsRead);
+    if (counted.list) return { columns: counted.list.columns, rows: counted.list.rows.slice(0, 10) };
+    const all = counted.cells.filter((c) => c.segment === "");
+    const total = (day: string) => all.filter((c) => c.day === day && c.group === "").reduce((a, c) => a + c.value, 0);
+    const groups = [...new Set(all.map((c) => c.group).filter((g) => g !== ""))];
+    return {
+      ...(draft.kind === "snapshot"
+        ? { now: all.filter((c) => c.group === "").reduce((a, c) => a + c.value, 0) }
+        : { last_30_days: counted.days.reduce((a, d) => a + total(d), 0), per_day: counted.days.slice(-14).map((d) => ({ day: d, value: total(d) })) }),
+      ...(groups.length ? { groups: groups.slice(0, 12) } : {}),
+      rows_read: counted.rowsRead,
+    };
+  };
+
+  // Rewrites a dashboard's layout with one change, as Edit layout does.
+  const changeLayout = async (dashboard: Dashboard, change: Edit) => {
+    const known = await metricsNow(store);
+    const layout = await layoutOf(store, dashboard.slug);
+    const { order } = await renderBlocks(store, dashboard, viewFrom(new URLSearchParams(), dashboard), known, true, new Map(), layout, false, true);
+    const next = edit(layout, order, change);
+    if (JSON.stringify(next) === JSON.stringify(layout) && change.action !== "reset") {
+      throw new ToolProblem("That changed nothing: check the key with get_layout (cards move within their page; headings and text can't move).");
+    }
+    await store
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .bind(`layout:${dashboard.slug}`, JSON.stringify(next), Date.now())
+      .run();
+  };
+
+  return [
+    {
+      name: "refresh_counts",
+      title: "Recount every metric now",
+      description: "Recounts every metric from the app's database now, as the Refresh button does, instead of waiting for the hourly refresh. At most once a minute.",
+      changes: "adds",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      run: async () => {
+        const source = await sourceOf(env);
+        const result = await manualRefresh(source.db, store, (await metricsNow(store)).all, by);
+        if (!result.ok) throw new ToolProblem(`Counted less than a minute ago. Try again in ${result.retryInSeconds} seconds.`);
+        return { refreshed: true };
+      },
+    },
+    {
+      name: "preview_metric",
+      title: "Preview a metric",
+      description:
+        "Checks a metric before it's made, with the same rules and counting code as the dashboards, and returns what it would show (last 30 days per day, or the snapshot's value now). Reads the app's database: keep the query narrow. Use describe_tables first.",
+      editorsOnly: true,
+      inputSchema: { type: "object", properties: METRIC_SPEC, required: ["sql", "name"], additionalProperties: false },
+      run: async (args) => {
+        const { draft, sql, source } = await draftFrom(args);
+        return { id: draft.id, kind: draft.kind, time_column: draft.timeColumn || undefined, time_unit: draft.kind === "events" ? draft.timeUnit : undefined, ...(await previewOf(draft, sql, source)) };
+      },
+    },
+    {
+      name: "create_metric",
+      title: "Create a metric",
+      description:
+        "Makes a metric from a query and puts it on a dashboard (the home dashboard by default), counted from the last 90 days at once. Same checks as preview_metric; preview first. Kept in d1-metrics' own database; no deploy.",
+      editorsOnly: true,
+      changes: "adds",
+      inputSchema: {
+        type: "object",
+        properties: { ...METRIC_SPEC, dashboard: { type: "string", description: "The dashboard's slug, from list_dashboards. Default: the home dashboard." } },
+        required: ["sql", "name"],
+        additionalProperties: false,
+      },
+      run: async (args) => {
+        const dashboard = await dashboardBySlug(str(args, "dashboard") ?? (await homeSlug()));
+        const { draft, sql, source } = await draftFrom(args);
+        const known = await metricsNow(store);
+        const problem = await saveMetric(store, draft, sql, dashboard.slug, by, {
+          metricIds: known.all.map((m) => m.id),
+          dashboards: (await allDashboards()).map((d) => d.slug),
+        });
+        if (problem) throw new ToolProblem(problem);
+        const metric = await metricFromDraft(draft, sql);
+        let counted = true;
+        try {
+          await countNow(source.db, store, metric);
+        } catch {
+          counted = false; // the hourly refresh tries again
+        }
+        return { created: describeMetric(metric), dashboard: dashboard.slug, url: `${link(dashboard.slug)}#${metric.id}`, ...(counted ? {} : { note: "Saved, but counting failed for now; the hourly refresh tries again." }) };
+      },
+    },
+    {
+      name: "delete_metric",
+      title: "Delete a metric",
+      description: "Deletes a metric made in d1-metrics (from the SQL page, a template or create_metric), with its counts. Metrics from files in the repo can't be deleted here; hide them with edit_layout instead.",
+      editorsOnly: true,
+      changes: "removes",
+      inputSchema: { type: "object", properties: { id: { type: "string", description: "The metric's id." } }, required: ["id"], additionalProperties: false },
+      run: async (args) => {
+        const metric = await metricById(str(args, "id", true)!);
+        if (!(await removeSaved(store, metric.id))) throw new ToolProblem(`${metric.name} comes from a file in the repo, so it can't be deleted here. Hide it with edit_layout.`);
+        return { deleted: metric.id };
+      },
+    },
+    {
+      name: "set_chart_style",
+      title: "Change how a chart is drawn",
+      description: "How a per-day metric's chart is drawn, for everyone: bars, lines, or side (a split metric's groups side by side instead of stacked).",
+      editorsOnly: true,
+      changes: "adds",
+      inputSchema: {
+        type: "object",
+        properties: { id: { type: "string", description: "The metric's id." }, style: { type: "string", enum: CHART_STYLES } },
+        required: ["id", "style"],
+        additionalProperties: false,
+      },
+      run: async (args) => {
+        const metric = await metricById(str(args, "id", true)!);
+        const style = oneOf(args, "style", CHART_STYLES);
+        await store
+          .prepare(
+            `INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+          )
+          .bind(`chart:${metric.id}`, style, Date.now())
+          .run();
+        return { id: metric.id, style };
+      },
+    },
+    {
+      name: "create_dashboard",
+      title: "Create an empty dashboard",
+      description: "Makes a new, empty dashboard. Then add metrics to it with create_metric (dashboard: its slug), or use create_from_template for a full one.",
+      editorsOnly: true,
+      changes: "adds",
+      inputSchema: {
+        type: "object",
+        properties: { title: { type: "string", description: "Like Sales pipeline." }, intro: { type: "string", description: "Optional one sentence shown under the title." } },
+        required: ["title"],
+        additionalProperties: false,
+      },
+      run: async (args) => {
+        const title = cleanTitle(str(args, "title", true)!);
+        if (!title) throw new ToolProblem("Give the dashboard a title.");
+        const stored = await storedDashboards(store);
+        const slug = freeSlug(title, (await allDashboards()).map((d) => d.slug));
+        const intro = (str(args, "intro") ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+        await writeStoredDashboards(store, [...stored, { slug, title, intro, createdBy: by, createdAt: Date.now() }]);
+        return { slug, title, url: link(slug) };
+      },
+    },
+    {
+      name: "delete_dashboard",
+      title: "Delete a dashboard",
+      description: "Deletes a dashboard made in d1-metrics, with every metric on it and their counts. Dashboards from files in the repo can't be deleted here.",
+      editorsOnly: true,
+      changes: "removes",
+      inputSchema: { type: "object", properties: { dashboard: { type: "string", description: "The dashboard's slug." } }, required: ["dashboard"], additionalProperties: false },
+      run: async (args) => {
+        const dashboard = await dashboardBySlug(str(args, "dashboard", true)!);
+        if (!dashboard.stored) throw new ToolProblem(`${dashboard.title} comes from a file in the repo, so it can't be deleted here.`);
+        const metricsOn = (await metricsNow(store)).saved.filter((x) => x.dashboard === dashboard.slug);
+        for (const m of metricsOn) await removeSaved(store, m.metric.id);
+        await store.prepare("DELETE FROM settings WHERE key = ?1").bind(`layout:${dashboard.slug}`).run();
+        await writeStoredDashboards(store, (await storedDashboards(store)).filter((d) => d.slug !== dashboard.slug));
+        return { deleted: dashboard.slug, metrics_deleted: metricsOn.map((m) => m.metric.id) };
+      },
+    },
+    {
+      name: "list_templates",
+      title: "List dashboard templates",
+      description: "The dashboard templates, each with the charts the app's tables can fill and what the rest would need. Reads the schema and a few rows per table.",
+      editorsOnly: true,
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      run: async () => {
+        const { tables, links, takenIds } = await schemaForTemplates();
+        return {
+          templates: TEMPLATES.map((t) => {
+            const fit = planTemplate(t, tables, links, takenIds);
+            return {
+              id: t.id,
+              title: t.title,
+              about: t.blurb,
+              charts: fit.proposals.map((p) => ({ id: p.id, name: p.name, table: p.table, split_by: p.groupBy || undefined })),
+              missing: fit.missing.length ? fit.missing.map((m) => `${m.name}: ${m.hint}`) : undefined,
+            };
+          }),
+        };
+      },
+    },
+    {
+      name: "create_from_template",
+      title: "Create a dashboard from a template",
+      description: "Makes a dashboard from a template (ids from list_templates), with all the charts it can fill or only the ones named, each counted from the last 90 days at once.",
+      editorsOnly: true,
+      changes: "adds",
+      inputSchema: {
+        type: "object",
+        properties: {
+          template: { type: "string", description: "The template's id." },
+          charts: { type: "array", items: { type: "string" }, description: "Optional: only these chart ids from list_templates." },
+          title: { type: "string", description: "Optional title; the template's own by default." },
+        },
+        required: ["template"],
+        additionalProperties: false,
+      },
+      run: async (args) => {
+        const template = templateById(str(args, "template", true));
+        if (!template) throw new ToolProblem(`There's no template ${String(args.template)}. list_templates shows them.`);
+        const only = Array.isArray(args.charts) ? new Set(args.charts.map(String)) : null;
+        const source = await sourceOf(env);
+        const { tables, links, takenIds } = await schemaForTemplates();
+        const plan = planTemplate(template, tables, links, takenIds).proposals.filter((p) => !only || only.has(p.id));
+        if (!plan.length) throw new ToolProblem("None of that template's charts fit the app's tables. list_templates says what each would need.");
+        const sampled = await sampleUnits(env, source, plan);
+        const chosen = sampled.flatMap((p) => (p.unit ? [{ proposal: p as Proposal, unit: p.unit }] : []));
+        const title = cleanTitle(str(args, "title") ?? "") || (template.recipes.length ? template.title : starterTitle(source.name));
+        const { slug, made } = await makeDashboard(env, by, source, tables, template, title, chosen);
+        if (!made.length) throw new ToolProblem("None of those charts could be counted: " + sampled.filter((p) => p.reason).map((p) => `${p.name}: ${p.reason}`).join(" "));
+        return {
+          slug,
+          url: link(slug),
+          metrics: made.map(describeMetric),
+          skipped: sampled.filter((p) => !p.unit).map((p) => `${p.name}: ${p.reason}`),
+        };
+      },
+    },
+    {
+      name: "get_layout",
+      title: "A dashboard's layout",
+      description: "A dashboard's blocks in order, each with its key for edit_layout: pages, headings, and cards (shown as a chart or a number, or hidden).",
+      editorsOnly: true,
+      inputSchema: { type: "object", properties: { dashboard: { type: "string", description: "The dashboard's slug. Default: the home dashboard." } }, additionalProperties: false },
+      run: async (args) => {
+        const dashboard = await dashboardBySlug(str(args, "dashboard") ?? (await homeSlug()));
+        const known = await metricsNow(store);
+        const layout = await layoutOf(store, dashboard.slug);
+        const { blocks } = await renderBlocks(store, dashboard, viewFrom(new URLSearchParams(), dashboard), known, true, new Map(), layout, false, true);
+        let page: string | null = null;
+        return {
+          dashboard: dashboard.slug,
+          edited: isEdited(layout),
+          blocks: (blocks ?? []).flatMap((b): Record<string, unknown>[] => {
+            if (b.type === "page") {
+              page = b.slug;
+              return [{ key: b.key, page: b.title, added_here: layout.pages.some((p) => p.slug === b.slug) || undefined }];
+            }
+            if (b.type === "html") return /^<h[23]/.test(b.html) ? [{ key: b.key, heading: b.html.replace(/<[^>]+>/g, "") }] : [];
+            const metric = b.type === "saved" ? b.item.metric : known.all.find((m) => m.id === b.id);
+            if (!metric) return [];
+            const fromFile = b.type === "number" || (b.type === "saved" && b.item.display === "number") ? "number" : "chart";
+            return [{
+              key: b.key,
+              metric: metric.id,
+              name: metric.name,
+              on_page: page ?? undefined,
+              shown_as: metric.kind === "list" ? "list" : (layout.display[b.key] ?? fromFile),
+              hidden: layout.hidden.includes(b.key) || undefined,
+            }];
+          }),
+        };
+      },
+    },
+    {
+      name: "edit_layout",
+      title: "Edit a dashboard's layout",
+      description:
+        "One change to a dashboard's layout, as Edit layout does in the browser: up or down (within its page), hide or show, chart or number, to (move a card to another page), addpage, renamepage, removepage (pages added here only), or reset (back to the file). Keys come from get_layout.",
+      editorsOnly: true,
+      changes: "adds",
+      inputSchema: {
+        type: "object",
+        properties: {
+          dashboard: { type: "string", description: "The dashboard's slug. Default: the home dashboard." },
+          action: { type: "string", enum: ["up", "down", "hide", "show", "chart", "number", "to", "addpage", "renamepage", "removepage", "reset"] },
+          key: { type: "string", description: "The card's key, for up, down, hide, show, chart, number and to." },
+          page: { type: "string", description: "A page's slug (from its key, after p:), for to, renamepage and removepage." },
+          title: { type: "string", description: "The page's title, for addpage and renamepage." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+      run: async (args) => {
+        const dashboard = await dashboardBySlug(str(args, "dashboard") ?? (await homeSlug()));
+        const action = oneOf(args, "action", ["up", "down", "hide", "show", "chart", "number", "to", "addpage", "renamepage", "removepage", "reset"] as const);
+        const change: Edit =
+          action === "reset"
+            ? { action }
+            : action === "addpage"
+              ? { action, title: str(args, "title", true)! }
+              : action === "renamepage"
+                ? { action, page: str(args, "page", true)!.replace(/^p:/, ""), title: str(args, "title", true)! }
+                : action === "removepage"
+                  ? { action, page: str(args, "page", true)!.replace(/^p:/, "") }
+                  : action === "to"
+                    ? { action, key: str(args, "key", true)!, page: str(args, "page", true)!.replace(/^p:/, "") }
+                    : { action, key: str(args, "key", true)! };
+        await changeLayout(dashboard, change);
+        return { dashboard: dashboard.slug, done: action, url: link(dashboard.slug) };
+      },
+    },
+    {
+      name: "list_share_links",
+      title: "List a dashboard's share links",
+      description: "A dashboard's live read-only share links: who made them, when they end, and how often they were opened. The links themselves are only shown when made.",
+      adminsOnly: true,
+      inputSchema: { type: "object", properties: { dashboard: { type: "string", description: "The dashboard's slug. Default: the home dashboard." } }, additionalProperties: false },
+      run: async (args) => {
+        const dashboard = await dashboardBySlug(str(args, "dashboard") ?? (await homeSlug()));
+        const links = await listShares(store, dashboard.slug);
+        return {
+          dashboard: dashboard.slug,
+          links: links.map((l) => ({ id: l.id, made_by: l.createdBy, made_at: new Date(l.createdAt).toISOString(), ends: l.expiresAt ? new Date(l.expiresAt).toISOString() : "never", views: l.views })),
+        };
+      },
+    },
+    {
+      name: "create_share_link",
+      title: "Make a share link",
+      description:
+        "Makes a read-only link to a dashboard that anyone with it can open without signing in (no rows, no drill-down). It's shown only now. Only make one when the person asked for it.",
+      adminsOnly: true,
+      changes: "adds",
+      inputSchema: {
+        type: "object",
+        properties: {
+          dashboard: { type: "string", description: "The dashboard's slug. Default: the home dashboard." },
+          days: { type: "integer", enum: [7, 30, 90, 0], description: "How long it works: 7, 30 or 90 days, or 0 for no end. Default 30." },
+        },
+        additionalProperties: false,
+      },
+      run: async (args) => {
+        const dashboard = await dashboardBySlug(str(args, "dashboard") ?? (await homeSlug()));
+        const days = args.days === undefined ? 30 : Number(args.days);
+        if (![7, 30, 90, 0].includes(days)) throw new ToolProblem("days should be 7, 30, 90 or 0 (no end).");
+        const token = await createShare(store, dashboard.slug, by, days === 0 ? null : days);
+        return { dashboard: dashboard.slug, url: `${origin}/s/${token}`, ends: days === 0 ? "never" : `in ${days} days`, note: "Shown only now. Revoke it with revoke_share_link." };
+      },
+    },
+    {
+      name: "revoke_share_link",
+      title: "Revoke a share link",
+      description: "Stops a share link working at once. Ids come from list_share_links.",
+      adminsOnly: true,
+      changes: "removes",
+      inputSchema: { type: "object", properties: { id: { type: "string", description: "The link's id." } }, required: ["id"], additionalProperties: false },
+      run: async (args) => {
+        if (!(await revokeShare(store, str(args, "id", true)!))) throw new ToolProblem("There's no live share link with that id. list_share_links shows them.");
+        return { revoked: args.id };
+      },
+    },
+  ];
+
+  async function schemaForTemplates() {
+    const source = await sourceOf(env);
+    let tables: Table[] = [];
+    try {
+      tables = await readTables(source.db);
+    } catch (error) {
+      throw new ToolProblem(`Couldn't read the app's tables: ${plainError(error instanceof Error ? error.message : String(error))}`);
+    }
+    const edits = parseModelEdits(
+      (await store.prepare("SELECT value FROM settings WHERE key = ?1").bind(`model:${source.chosen?.id ?? "binding"}`).first<{ value: string }>().catch(() => null))?.value,
+    );
+    const links = buildModel(tables, await sqliteParser(), edits).links.filter((l) => l.source !== "suggested");
+    return { tables, links, takenIds: (await metricsNow(store)).all.map((m) => m.id) };
+  }
 }
 
 // The rows behind one day of a metric, from your app's database: whole rows
@@ -1578,6 +1989,82 @@ async function sendDigest(env: Env, settings: DigestSettings, test: boolean): Pr
   } catch (error) {
     return `Couldn't reach the webhook: ${error instanceof Error ? error.message : String(error)}.`;
   }
+}
+
+// How each proposed metric's table stores its times: a few values from each.
+async function sampleUnits(env: Env, source: Source, plan: Proposal[]): Promise<(Proposal & { unit: Draft["timeUnit"] | null; reason: string | null })[]> {
+  const out = [];
+  for (const p of plan) {
+    let unit: Draft["timeUnit"] | null = null;
+    let reason: string | null = null;
+    try {
+      const statement = source.db.prepare(sampleQuery(p));
+      const { results } = await statement.all<{ v: unknown }>();
+      await recordReads(env.METRICS_DB, "explore", (statement as { rowsRead?: number }).rowsRead);
+      if (!results.length) reason = "No rows yet.";
+      else {
+        unit = guessUnit(results.map((r) => r.v));
+        if (!unit) reason = `${p.time} doesn't hold times d1-metrics can read.`;
+      }
+    } catch (error) {
+      reason = plainError(error instanceof Error ? error.message : String(error));
+    }
+    out.push({ ...p, unit, reason });
+  }
+  return out;
+}
+
+// A dashboard made from a template (or from the tables): its metrics are
+// checked, saved and counted from the last 90 days. Used by New dashboard and
+// by the MCP server.
+async function makeDashboard(
+  env: Env,
+  email: string,
+  source: Source,
+  tables: Table[],
+  template: Template,
+  title: string,
+  chosen: { proposal: Proposal; unit: Draft["timeUnit"] }[],
+): Promise<{ slug: string; made: Metric[] }> {
+  const parse = await sqliteParser();
+  const stored = await storedDashboards(env.METRICS_DB);
+  const slugs = [...fileDashboards.map((d) => d.slug), ...stored.map((d) => d.slug)];
+  const known = await metricsNow(env.METRICS_DB);
+  const slug = freeSlug(title, slugs);
+  const made: Metric[] = [];
+  for (const { proposal: p, unit } of chosen) {
+    const draft: Draft = { name: p.name, id: p.id, description: "", kind: "events", timeColumn: p.time, timeUnit: unit, groupBy: p.groupBy, sum: p.sum ?? "", segment: "", format: p.format ?? "number" };
+    const columns = [...(tables.find((t) => t.name === p.table)?.columns.map((c) => c.name) ?? []), p.groupBy].filter(Boolean);
+    if (checkDraft(draft, p.sql, columns).length || !checkQuery(parse, p.sql).ok) continue;
+    const failed = await saveMetric(env.METRICS_DB, draft, p.sql, slug, email, {
+      metricIds: [...known.all.map((m) => m.id), ...made.map((m) => m.id)],
+      dashboards: [...slugs, slug],
+    });
+    if (!failed) made.push(await metricFromDraft(draft, p.sql));
+  }
+  if (!made.length) return { slug, made };
+  const when = new Date().toISOString().slice(0, 10);
+  await writeStoredDashboards(env.METRICS_DB, [
+    ...stored,
+    {
+      slug,
+      title,
+      intro: template.recipes.length
+        ? `${template.title}, from ${source.name ?? "your app's database"} on ${when}.`
+        : `Drawn up from ${source.name ?? "your app's database"} on ${when}: new rows per day in each table that records when things happen.`,
+      createdBy: email,
+      createdAt: Date.now(),
+    },
+  ]);
+  // Counted now, one after another, so the charts open full.
+  for (const metric of made) {
+    try {
+      await countNow(source.db, env.METRICS_DB, metric);
+    } catch {
+      // the hourly refresh tries again, and Setup shows what failed
+    }
+  }
+  return { slug, made };
 }
 
 async function storedDashboards(store: D1Database): Promise<StoredDashboard[]> {
@@ -1831,7 +2318,7 @@ async function renderBlocks(
     layout,
   );
   const order = all.map((b) => b.key);
-  if (keysOnly) return { pieces, oldestRefresh, hiddenCards, order, pages: [], page: null, brief: null };
+  if (keysOnly) return { pieces, oldestRefresh, hiddenCards, order, pages: [], page: null, brief: null, blocks: all };
 
   // The opening paragraph, before any card or page, is the dashboard's
   // headline: shown above the tabs, on every page.

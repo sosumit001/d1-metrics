@@ -52,7 +52,8 @@ function dashboardSwitch(nav: Nav): string {
   // One click either way: the name opens a dashboard (this one, or the one
   // visited last), the arrow lists them all.
   const current = nav.dashboards.find((t) => t.current);
-  const target = current ?? nav.dashboards.find((t) => t.last) ?? nav.dashboards[0]!;
+  // No dashboards yet: the name opens New dashboard (or the list, for viewers).
+  const target = current ?? nav.dashboards.find((t) => t.last) ?? nav.dashboards[0] ?? { label: "No dashboards yet", href: nav.starter?.href ?? "/dashboards" };
   const items = nav.dashboards
     .map((t) => `<a href="${escapeHtml(t.href)}"${t.current ? ' aria-current="page"' : ""}>${ICON_DASHBOARD}<span>${escapeHtml(t.label)}</span></a>`)
     .join("");

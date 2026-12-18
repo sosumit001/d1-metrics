@@ -74,3 +74,23 @@ test("setup snippets are coloured without changing their text", async () => {
   assert.equal(plain(highlightShell(shell)), shell);
   assert.doesNotMatch(highlightShell(shell), /<x>/);
 });
+
+test("changing tools say so, and share links are for admins only", async () => {
+  const more: Tool[] = [
+    ...tools,
+    { name: "create_metric", title: "", description: "", inputSchema: { type: "object" }, editorsOnly: true, changes: "adds", run: async () => ({ created: true }) },
+    { name: "delete_metric", title: "", description: "", inputSchema: { type: "object" }, editorsOnly: true, changes: "removes", run: async () => ({ deleted: true }) },
+    { name: "create_share_link", title: "", description: "", inputSchema: { type: "object" }, adminsOnly: true, changes: "adds", run: async () => ({ url: "x" }) },
+  ];
+  const as = async (role: "viewer" | "editor" | "admin", body: unknown) => (await handleMcp(post(body), role, more)).json() as Promise<any>;
+  const names = async (role: "viewer" | "editor" | "admin") => (await as(role, { jsonrpc: "2.0", id: 1, method: "tools/list" })).result.tools;
+  assert.deepEqual((await names("viewer")).map((t: any) => t.name), ["list_dashboards", "broken"]);
+  const editor = await names("editor");
+  assert.ok(!editor.some((t: any) => t.name === "create_share_link"));
+  assert.deepEqual(editor.find((t: any) => t.name === "create_metric").annotations, { readOnlyHint: false, destructiveHint: false, openWorldHint: false });
+  assert.equal(editor.find((t: any) => t.name === "delete_metric").annotations.destructiveHint, true);
+  assert.ok((await names("admin")).some((t: any) => t.name === "create_share_link"));
+  const refused = await as("editor", { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "create_share_link", arguments: {} } });
+  assert.equal(refused.result.isError, true);
+  assert.match(refused.result.content[0].text, /admins only/);
+});
