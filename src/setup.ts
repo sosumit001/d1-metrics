@@ -122,7 +122,15 @@ export async function runChecks(input: SetupInput): Promise<Check[]> {
     const name = (id: string) => metrics.find((m) => m.id === id)?.name ?? id;
     const totals = `${metrics.length} metric${metrics.length === 1 ? "" : "s"} on ${dashboards.length} dashboard${dashboards.length === 1 ? "" : "s"}`;
     checks.push(
-      failing.length
+      metrics.length === 0
+        ? {
+            id: "metrics",
+            title: "Metrics",
+            status: "todo",
+            summary: "No metrics yet. Make a dashboard from a template, write one in SQL, or ask your AI client to build one.",
+            link: { href: "/starter", label: "New dashboard" },
+          }
+        : failing.length
         ? {
             id: "metrics",
             title: "Metrics",

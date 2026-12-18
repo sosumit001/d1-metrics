@@ -12,6 +12,10 @@ deployments/
     dashboards/        your dashboards
 ```
 
+Both folders are optional: with no `dashboards/main.md`, the home page is the
+first dashboard made in the browser or by an AI client, and with no metric
+files, every metric is made that way too.
+
 Everything in `deployments/` except this README is ignored by git, so your
 table names, queries and database ids are never committed to this repo.
 Back the folder up elsewhere (or keep it in a private repo).

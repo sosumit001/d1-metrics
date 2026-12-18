@@ -928,6 +928,13 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
     }
 
     // The home page is dashboards/main.md; any other file is served at /d/<name>.
+    // No dashboards/main.md: home is the dashboard opened last (or the first),
+    // and with none at all, New dashboard (or the list, for viewers).
+    if (url.pathname === "/" && !dashboards.some((d) => d.slug === "main")) {
+      const home = dashboards.find((d) => d.slug === lastDashboard) ?? dashboards[0];
+      const to = home ? `/d/${home.slug}` : can(who.role, "explore") ? "/starter" : "/dashboards";
+      return Response.redirect(`${url.origin}${to}${home ? url.search : ""}`, 302);
+    }
     const slug = url.pathname === "/" ? "main" : url.pathname.match(/^\/d\/([a-z0-9-]+)$/)?.[1];
     const dashboard = dashboards.find((d) => d.slug === slug && !(slug === "main" && url.pathname !== "/"));
     if (dashboard) {
@@ -1453,9 +1460,19 @@ function changeTools(
   const store = env.METRICS_DB;
   const allDashboards = async () => [...fileDashboards, ...(await storedDashboards(store)).map((d) => asDashboard(d, escapeHtml))];
   const dashboardBySlug = async (slug: string) => {
-    const found = (await allDashboards()).find((d) => d.slug === slug);
-    if (!found) throw new ToolProblem(`There's no dashboard ${slug}. list_dashboards shows them.`);
+    const all = await allDashboards();
+    const found = all.find((d) => d.slug === slug);
+    if (!found) {
+      throw new ToolProblem(
+        all.length ? `There's no dashboard ${slug}. list_dashboards shows them.` : "There are no dashboards yet: make one with create_dashboard or create_from_template first.",
+      );
+    }
     return found;
+  };
+  // The home page's dashboard: main.md if there is one, else the first made here.
+  const homeSlug = async () => {
+    const all = await allDashboards();
+    return (all.find((d) => d.slug === "main") ?? all[0])?.slug ?? "main";
   };
   const link = (slug: string) => `${origin}${slug === "main" ? "/" : `/d/${slug}`}`;
   const by = `${who.email} (AI)`;
@@ -1555,17 +1572,17 @@ function changeTools(
       name: "create_metric",
       title: "Create a metric",
       description:
-        "Makes a metric from a query and puts it on a dashboard (main by default), counted from the last 90 days at once. Same checks as preview_metric; preview first. Kept in d1-metrics' own database; no deploy.",
+        "Makes a metric from a query and puts it on a dashboard (the home dashboard by default), counted from the last 90 days at once. Same checks as preview_metric; preview first. Kept in d1-metrics' own database; no deploy.",
       editorsOnly: true,
       changes: "adds",
       inputSchema: {
         type: "object",
-        properties: { ...METRIC_SPEC, dashboard: { type: "string", description: "The dashboard's slug, from list_dashboards. Default main." } },
+        properties: { ...METRIC_SPEC, dashboard: { type: "string", description: "The dashboard's slug, from list_dashboards. Default: the home dashboard." } },
         required: ["sql", "name"],
         additionalProperties: false,
       },
       run: async (args) => {
-        const dashboard = await dashboardBySlug(str(args, "dashboard") ?? "main");
+        const dashboard = await dashboardBySlug(str(args, "dashboard") ?? (await homeSlug()));
         const { draft, sql, source } = await draftFrom(args);
         const known = await metricsNow(store);
         const problem = await saveMetric(store, draft, sql, dashboard.slug, by, {
@@ -1724,9 +1741,9 @@ function changeTools(
       title: "A dashboard's layout",
       description: "A dashboard's blocks in order, each with its key for edit_layout: pages, headings, and cards (shown as a chart or a number, or hidden).",
       editorsOnly: true,
-      inputSchema: { type: "object", properties: { dashboard: { type: "string", description: "The dashboard's slug. Default main." } }, additionalProperties: false },
+      inputSchema: { type: "object", properties: { dashboard: { type: "string", description: "The dashboard's slug. Default: the home dashboard." } }, additionalProperties: false },
       run: async (args) => {
-        const dashboard = await dashboardBySlug(str(args, "dashboard") ?? "main");
+        const dashboard = await dashboardBySlug(str(args, "dashboard") ?? (await homeSlug()));
         const known = await metricsNow(store);
         const layout = await layoutOf(store, dashboard.slug);
         const { blocks } = await renderBlocks(store, dashboard, viewFrom(new URLSearchParams(), dashboard), known, true, new Map(), layout, false, true);
@@ -1765,7 +1782,7 @@ function changeTools(
       inputSchema: {
         type: "object",
         properties: {
-          dashboard: { type: "string", description: "The dashboard's slug. Default main." },
+          dashboard: { type: "string", description: "The dashboard's slug. Default: the home dashboard." },
           action: { type: "string", enum: ["up", "down", "hide", "show", "chart", "number", "to", "addpage", "renamepage", "removepage", "reset"] },
           key: { type: "string", description: "The card's key, for up, down, hide, show, chart, number and to." },
           page: { type: "string", description: "A page's slug (from its key, after p:), for to, renamepage and removepage." },
@@ -1775,7 +1792,7 @@ function changeTools(
         additionalProperties: false,
       },
       run: async (args) => {
-        const dashboard = await dashboardBySlug(str(args, "dashboard") ?? "main");
+        const dashboard = await dashboardBySlug(str(args, "dashboard") ?? (await homeSlug()));
         const action = oneOf(args, "action", ["up", "down", "hide", "show", "chart", "number", "to", "addpage", "renamepage", "removepage", "reset"] as const);
         const change: Edit =
           action === "reset"
@@ -1798,9 +1815,9 @@ function changeTools(
       title: "List a dashboard's share links",
       description: "A dashboard's live read-only share links: who made them, when they end, and how often they were opened. The links themselves are only shown when made.",
       adminsOnly: true,
-      inputSchema: { type: "object", properties: { dashboard: { type: "string", description: "The dashboard's slug. Default main." } }, additionalProperties: false },
+      inputSchema: { type: "object", properties: { dashboard: { type: "string", description: "The dashboard's slug. Default: the home dashboard." } }, additionalProperties: false },
       run: async (args) => {
-        const dashboard = await dashboardBySlug(str(args, "dashboard") ?? "main");
+        const dashboard = await dashboardBySlug(str(args, "dashboard") ?? (await homeSlug()));
         const links = await listShares(store, dashboard.slug);
         return {
           dashboard: dashboard.slug,
@@ -1818,13 +1835,13 @@ function changeTools(
       inputSchema: {
         type: "object",
         properties: {
-          dashboard: { type: "string", description: "The dashboard's slug. Default main." },
+          dashboard: { type: "string", description: "The dashboard's slug. Default: the home dashboard." },
           days: { type: "integer", enum: [7, 30, 90, 0], description: "How long it works: 7, 30 or 90 days, or 0 for no end. Default 30." },
         },
         additionalProperties: false,
       },
       run: async (args) => {
-        const dashboard = await dashboardBySlug(str(args, "dashboard") ?? "main");
+        const dashboard = await dashboardBySlug(str(args, "dashboard") ?? (await homeSlug()));
         const days = args.days === undefined ? 30 : Number(args.days);
         if (![7, 30, 90, 0].includes(days)) throw new ToolProblem("days should be 7, 30, 90 or 0 (no end).");
         const token = await createShare(store, dashboard.slug, by, days === 0 ? null : days);
