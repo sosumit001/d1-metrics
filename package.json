@@ -1,0 +1,39 @@
+{
+  "name": "d1-metrics",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Dashboards and metrics for your Cloudflare D1 database, deployed as a Worker in your own account.",
+  "license": "MIT",
+  "type": "module",
+  "cloudflare": {
+    "bindings": {
+      "SOURCE_DB": {
+        "description": "Your app's database. d1-metrics only reads it. Starts as a new, empty demo database: **Fill with sample data** on Setup puts fake signups in it. Point this at your app's own D1 database later, in `wrangler.jsonc`."
+      },
+      "METRICS_DB": {
+        "description": "d1-metrics' own database: daily counts, people, passkeys and settings. It creates its own tables on the first visit."
+      }
+    }
+  },
+  "scripts": {
+    "dev": "wrangler dev --test-scheduled",
+    "refresh": "curl -s \"http://localhost:8787/__scheduled?cron=7+*+*+*+*\" && echo",
+    "deploy": "wrangler deploy",
+    "types": "wrangler types",
+    "build": "node scripts/build.mjs",
+    "typecheck": "node scripts/build.mjs && tsc --noEmit",
+    "db:migrate": "wrangler d1 migrations apply METRICS_DB --local && wrangler d1 migrations apply SOURCE_DB --local",
+    "db:seed": "wrangler d1 execute SOURCE_DB --local --file demo/seed.sql",
+    "demo:remote": "wrangler d1 migrations apply SOURCE_DB --remote && wrangler d1 execute SOURCE_DB --remote --file demo/seed.sql",
+    "test": "node --test --experimental-strip-types \"test/*.test.ts\""
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "wrangler": "^4.175.0"
+  },
+  "dependencies": {
+    "@guanmingchiu/sqlparser-ts": "^0.64.0",
+    "@simplewebauthn/server": "^13.3.3",
+    "jose": "^6.3.1"
+  }
+}

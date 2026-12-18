@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+.dev.vars
+.dev.vars.*
+src/generated/
+# Your own deployments (table names, queries, database ids) stay private.
+deployments/*
+!deployments/README.md

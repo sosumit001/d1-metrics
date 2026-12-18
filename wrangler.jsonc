@@ -1,0 +1,54 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "d1-metrics",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-01",
+	"workers_dev": true,
+	"preview_urls": false,
+	"observability": {
+		"enabled": true
+	},
+	// Turns metrics/*.sql and dashboards/*.md into code before every
+	// `wrangler dev` and deploy, and again whenever one changes during dev.
+	"build": {
+		"command": "node scripts/build.mjs",
+		"watch_dir": [
+			"metrics",
+			"dashboards"
+		]
+	},
+	// Sign-in: with nothing here, d1-metrics signs people in with passkeys
+	// (open your deploy right away: the first person in becomes the admin).
+	// To use Cloudflare Access instead, set both, from the Worker's Access tab:
+	//   "ACCESS_TEAM_DOMAIN": "https://<team>.cloudflareaccess.com",
+	//   "ACCESS_AUD": "<the Application Audience (AUD) tag>"
+	// Also optional: "ADMIN_EMAILS": "you@example.com" (always admins),
+	// "BRAND_NAME": "Acme metrics" and "BRAND_ACCENT": "#2f6fde" (or set them on Setup).
+	"vars": {},
+	// Refreshes the rollups every hour, at 7 minutes past.
+	"triggers": {
+		"crons": [
+			"7 * * * *"
+		]
+	},
+	// Both databases are created on your first `wrangler deploy`, which then
+	// writes their ids here.
+	"d1_databases": [
+		{
+			// Your app's database. d1-metrics only reads from it. To start, a
+			// demo database with sample data (`npm run demo:remote` fills it);
+			// point this at your own app's database when you're ready, or pick
+			// one on Setup with a Cloudflare API token.
+			"binding": "SOURCE_DB",
+			"database_name": "d1-metrics-demo",
+			"migrations_dir": "demo/migrations"
+		},
+		{
+			// d1-metrics' own database: daily counts, people, settings. It
+			// creates its own tables on the first request.
+			"binding": "METRICS_DB",
+			"database_name": "d1-metrics-store",
+			"migrations_dir": "migrations"
+		}
+	]
+}
