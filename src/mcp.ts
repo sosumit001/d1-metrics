@@ -1,6 +1,8 @@
 // The MCP server at /mcp: AI clients (Claude, Cursor, …) read your metrics
-// with the same numbers as the dashboards. Streamable HTTP, stateless: every
-// request is one JSON-RPC message, answered with JSON. Read-only.
+// with the same numbers as the dashboards, and editors' clients can also make
+// metrics and dashboards. Streamable HTTP, stateless: every request is one
+// JSON-RPC message, answered with JSON. Nothing ever writes to the app's
+// database: changes only touch d1-metrics' own.
 //
 // The tools themselves are passed in (index.ts), so this file is the protocol
 // only, and testable without a Worker.
@@ -8,7 +10,7 @@
 import type { Role } from "./roles";
 
 export const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-export const SERVER_INFO = { name: "d1-metrics", version: "0.38.0" };
+export const SERVER_INFO = { name: "d1-metrics", version: "0.41.0" };
 
 export interface Tool {
   name: string;
@@ -16,7 +18,17 @@ export interface Tool {
   description: string;
   inputSchema: Record<string, unknown>;
   editorsOnly?: boolean; // reads your app's database: editors and admins
+  adminsOnly?: boolean; // share links: admins only
+  // What it does to d1-metrics' own database. Absent: only reads. Clients ask
+  // the person before running a tool that changes things.
+  changes?: "adds" | "removes";
   run: (args: Record<string, unknown>) => Promise<unknown>;
+}
+
+export function allowedFor(role: Role, tool: Tool): boolean {
+  if (tool.adminsOnly) return role === "admin";
+  if (tool.editorsOnly) return role !== "viewer";
+  return true;
 }
 
 // A problem the client should show the model, not a protocol failure.
@@ -31,7 +43,10 @@ const INSTRUCTIONS =
   "d1-metrics counts things in an app's Cloudflare D1 database per day (sign-ups, leads, events…). " +
   "Start with list_dashboards to see the metrics. get_metric gives numbers per day from the stored counts, so it's cheap; " +
   "describe_tables, run_query and day_rows read the app's database itself (editors only), and D1 bills rows read, so keep queries narrow. " +
-  "Days are UTC.";
+  "Editors can also build: describe_tables, then preview_metric to check a query counts what's meant, then create_metric. " +
+  "create_dashboard makes an empty dashboard; list_templates and create_from_template make a whole one. " +
+  "get_layout and edit_layout arrange a dashboard; set_chart_style changes how a chart is drawn. " +
+  "Nothing here ever writes to the app's database. Days are UTC.";
 
 export async function handleMcp(request: Request, role: Role, tools: Tool[]): Promise<Response> {
   if (request.method === "GET" || request.method === "DELETE") {
@@ -48,7 +63,7 @@ export async function handleMcp(request: Request, role: Role, tools: Tool[]): Pr
   }
   const batch = Array.isArray(body);
   const messages = (batch ? body : [body]) as Message[];
-  const allowed = tools.filter((t) => !t.editorsOnly || role !== "viewer");
+  const allowed = tools.filter((t) => allowedFor(role, t));
   const answers = [];
   for (const m of messages) {
     const answer = await answer1(m, allowed, tools);
@@ -78,15 +93,32 @@ async function answer1(m: Message, allowed: Tool[], all: Tool[]): Promise<unknow
       return reply(m.id, {});
     case "tools/list":
       return reply(m.id, {
-        tools: allowed.map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, annotations: { readOnlyHint: true } })),
+        tools: allowed.map((t) => ({
+          name: t.name,
+          title: t.title,
+          description: t.description,
+          inputSchema: t.inputSchema,
+          annotations: t.changes
+            ? { readOnlyHint: false, destructiveHint: t.changes === "removes", openWorldHint: false }
+            : { readOnlyHint: true, openWorldHint: false },
+        })),
       });
     case "tools/call": {
       const name = String(m.params?.name ?? "");
       const args = (m.params?.arguments ?? {}) as Record<string, unknown>;
       const tool = allowed.find((t) => t.name === name);
       if (!tool) {
-        const exists = all.some((t) => t.name === name);
-        return reply(m.id, problem(exists ? `${name} reads your app's database, so it's for editors and admins. Ask an admin to make you an editor.` : `There's no tool called ${name}.`));
+        const known = all.find((t) => t.name === name);
+        return reply(
+          m.id,
+          problem(
+            !known
+              ? `There's no tool called ${name}.`
+              : known.adminsOnly
+                ? `${name} is for admins only.`
+                : `${name} is for editors and admins. Ask an admin to make you an editor.`,
+          ),
+        );
       }
       try {
         const result = await tool.run(args);
@@ -124,4 +156,14 @@ export function int(args: Record<string, unknown>, key: string, fallback: number
   const n = Number(v);
   if (!Number.isFinite(n)) throw new ToolProblem(`${key} should be a number.`);
   return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+export function oneOf<T extends string>(args: Record<string, unknown>, key: string, choices: readonly T[], fallback: T | null = null): T {
+  const v = args[key];
+  if (v === undefined || v === null || v === "") {
+    if (fallback !== null) return fallback;
+    throw new ToolProblem(`Give ${key}: one of ${choices.join(", ")}.`);
+  }
+  if (typeof v !== "string" || !(choices as readonly string[]).includes(v)) throw new ToolProblem(`${key} should be one of ${choices.join(", ")}.`);
+  return v as T;
 }

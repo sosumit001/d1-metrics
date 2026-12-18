@@ -250,8 +250,24 @@ thinking, on the user's own plan.
 | `describe_tables` | Tables, columns and links | editors, admins |
 | `run_query` | One read-only SELECT through the SQL page's guard, logged, reads on the meter, up to 200 rows | editors, admins |
 | `day_rows` | Drill-down: the rows behind one day | editors, admins |
+| `refresh_counts` | Recount every metric now (at most once a minute) | everyone |
+| `preview_metric` | Check a query as a metric and see what it would count | editors, admins |
+| `create_metric` | Make a metric from a query and put it on a dashboard | editors, admins |
+| `delete_metric` | Delete a metric made in d1-metrics, with its counts | editors, admins |
+| `set_chart_style` | Bars, lines, or side by side | editors, admins |
+| `create_dashboard` | Make an empty dashboard | editors, admins |
+| `list_templates`, `create_from_template` | See which templates fit, and make a dashboard from one | editors, admins |
+| `delete_dashboard` | Delete a dashboard made in d1-metrics, with its metrics | editors, admins |
+| `get_layout`, `edit_layout` | A dashboard's cards and pages; move, hide, show as number, add pages | editors, admins |
+| `list_share_links`, `create_share_link`, `revoke_share_link` | Read-only share links | admins |
 
-Every tool is read-only, and columns that may hold secrets are left out of rows.
+Nothing ever writes to your app's database: every change is to d1-metrics' own,
+exactly as the same button in the browser would make it, and everything made
+by an AI client is recorded as made by you "(AI)". Queries go through the same
+read-only guard as the SQL page, and columns that may hold secrets are left out
+of rows. Tools that change things are marked as such, so Claude and Cursor ask
+before running them. On purpose, AI clients can't manage people, sign-in,
+tokens, the digest's webhook or which database is read.
 
 Paste `https://<your worker>/mcp` into your client:
 

@@ -119,7 +119,8 @@ d1-metrics is also a read-only MCP server for your D1 metrics, at
 `https://<your worker>/mcp`. Claude, Claude Code and Cursor connect to it, you
 approve with your passkey (or Cloudflare Access), and they can answer "how did
 sign-ups do this week?" from the same counts as the dashboards. Editors' clients
-can also run read-only SQL. d1-metrics never calls a model itself, so there's
+can also run read-only SQL and build: create metrics and dashboards, use
+templates, and arrange layouts, all without touching your app's database. d1-metrics never calls a model itself, so there's
 no AI bill. Setup for each client is in [the guide](docs/guide.md#ask-your-ai-client-mcp).
 
 **[The guide](docs/guide.md)** covers everything in detail: metric files,
