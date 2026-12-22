@@ -165,6 +165,25 @@ footer a { text-decoration: none; } footer a:hover { color: var(--ink); }
   .pill { font-size: 15px; padding: 10px 16px 10px 13px; }
   .closing { padding: 64px 24px; }
 }
+
+/* Header: Connect MCP (opens the panel below), Star with the live count, Deploy straight to Cloudflare */
+button.btn { border: 0; cursor: pointer; }
+.btn .stars { margin-left: 2px; padding-left: 9px; border-left: 1px solid var(--line); color: var(--muted); font-variant-numeric: tabular-nums; }
+.mcp { position: fixed; inset: 76px 24px auto auto; margin: 0; width: min(460px, calc(100vw - 32px)); padding: 22px 22px 20px; border: 1px solid var(--line); border-radius: 18px; background: var(--sheet); color: var(--ink); box-shadow: 0 24px 60px -24px rgb(0 0 0 / 0.35); font-size: 15px; line-height: 1.5; }
+.mcp::backdrop { background: transparent; }
+.mcp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mcp h2 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
+.mcp-x { width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; }
+.mcp-x:hover { color: var(--ink); background: var(--lift); }
+.mcp p { margin: 10px 0 16px; color: var(--ink-mid); }
+.mcp dl { display: grid; gap: 6px; margin: 0; }
+.mcp dt { margin-top: 10px; font-weight: 600; font-size: 14px; }
+.mcp dd { position: relative; margin: 0; color: var(--ink-mid); }
+.mcp pre { margin: 0; padding: 12px 64px 12px 14px; border-radius: 12px; background: var(--lift); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mcp pre code { font-size: 12.5px; }
+.copy { position: absolute; top: 8px; right: 8px; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); color: var(--ink); font: 550 12px/1 var(--sans); cursor: pointer; }
+.mcp-more { display: inline-block; margin-top: 18px; font-size: 14px; font-weight: 550; }
+@media (max-width: 600px) { .mcp { inset: 72px 16px auto 16px; width: auto; } }
 </style>
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "d1-metrics", "description": "Free, open-source dashboards for your Cloudflare D1 database, deployed to your own Cloudflare account.", "applicationCategory": "DeveloperApplication", "operatingSystem": "Cloudflare Workers", "url": "https://d1-metrics.sumitso.in/", "image": "https://d1-metrics.sumitso.in/img/og.png", "license": "https://opensource.org/licenses/MIT", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "sameAs": ["https://github.com/sosumit001/d1-metrics"]}
@@ -182,11 +201,31 @@ footer a { text-decoration: none; } footer a:hover { color: var(--ink); }
       <a href="https://github.com/sosumit001/d1-metrics/blob/main/docs/guide.md">Docs</a>
     </nav>
     <div class="end">
-      <a class="btn lift small" href="https://github.com/sosumit001/d1-metrics"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.66 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>GitHub</a>
-      <a class="btn press small" href="#deploy">Deploy</a>
+      <button class="btn lift small" type="button" popovertarget="mcp" aria-haspopup="dialog"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.75 1.75v3M10.25 1.75v3M3.75 4.75h8.5v2.5a4.25 4.25 0 0 1-8.5 0zM8 11.5v2.75"/></svg>Connect MCP</button>
+      <a class="btn lift small" href="https://github.com/sosumit001/d1-metrics" aria-label="Star d1-metrics on GitHub"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m8 1.75 1.93 3.9 4.32.63-3.13 3.05.74 4.3L8 11.6l-3.86 2.03.74-4.3L1.75 6.28l4.32-.63z"/></svg>Star<span class="stars" data-stars hidden></span></a>
+      <a class="btn press small" href="https://deploy.workers.cloudflare.com/?url=https://github.com/sosumit001/d1-metrics" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10.5V2.5M4.75 5.75 8 2.5l3.25 3.25M2.75 10.5v1.75c0 .69.56 1.25 1.25 1.25h8c.69 0 1.25-.56 1.25-1.25V10.5"/></svg>Deploy</a>
     </div>
   </div>
 </header>
+
+<!-- Connect MCP: how to add your own copy's MCP server to Claude, Claude Code or Cursor (docs/guide.md,
+     "Ask your AI client"). Each copy has its own address, so the snippets use <your worker> -->
+<div class="mcp" id="mcp" popover role="dialog" aria-labelledby="mcp-title">
+  <div class="mcp-head">
+    <h2 id="mcp-title">Connect your AI client</h2>
+    <button type="button" class="mcp-x" popovertarget="mcp" popovertargetaction="hide" aria-label="Close">×</button>
+  </div>
+  <p>Deploy your own copy first, then add its MCP server, <code>https://&lt;your worker&gt;/mcp</code>. The first time, your client opens a sign-in page; after that it acts as you, with your role.</p>
+  <dl>
+    <dt>Claude</dt>
+    <dd>Settings → Connectors → Add custom connector, and paste the address.</dd>
+    <dt>Claude Code</dt>
+    <dd><pre><code>claude mcp add --transport http d1-metrics https://&lt;your worker&gt;/mcp</code></pre><button type="button" class="copy" data-copy>Copy</button></dd>
+    <dt>Cursor</dt>
+    <dd><pre><code>{ "mcpServers": { "d1-metrics": { "url": "https://&lt;your worker&gt;/mcp" } } }</code></pre><button type="button" class="copy" data-copy>Copy</button></dd>
+  </dl>
+  <a class="mcp-more" href="https://github.com/sosumit001/d1-metrics/blob/main/docs/guide.md#ask-your-ai-client-mcp">Every MCP tool and how sign-in works</a>
+</div>
 
 <main>
   <div class="wrap hero">
@@ -331,10 +370,29 @@ footer a { text-decoration: none; } footer a:hover { color: var(--ink); }
 </footer>
 
 <script>
-  const top = document.getElementById("top");
-  const onScroll = () => top.classList.toggle("scrolled", scrollY > 8);
+{
+  // The header's line shows once the page scrolls. ("header", not "top": a top-level const named top
+  // clashes with window.top and stops the whole script.)
+  const header = document.getElementById("top");
+  const onScroll = () => header.classList.toggle("scrolled", scrollY > 8);
   addEventListener("scroll", onScroll, { passive: true });
   onScroll();
+
+  // Star count, from GitHub's public API; left off quietly if GitHub can't be reached
+  fetch("https://api.github.com/repos/sosumit001/d1-metrics").then((r) => r.ok ? r.json() : null).then((repo) => {
+    const n = repo && repo.stargazers_count
+    if (typeof n !== "number" || n < 1) return // no count until there's one to show
+    const el = document.querySelector("[data-stars]")
+    el.textContent = n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : String(n)
+    el.hidden = false
+  }).catch(() => {})
+  // Copy buttons in the Connect MCP panel
+  document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+    const text = b.previousElementSibling.textContent
+    try { await navigator.clipboard.writeText(text); b.textContent = "Copied" } catch { b.textContent = "Select and copy" }
+    setTimeout(() => (b.textContent = "Copy"), 1600)
+  }))
+}
 </script>
 </body>
 </html>
